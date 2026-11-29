@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PDF 转换到 ChujianMovie (.cjmv)</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #f7fafc;
+    color: #2d3748;
+    margin: 0;
+    padding: 24px;
+  }
+  .container {
+    max-width: 800px;
+    margin: 0 auto;
+    background: #fff;
+    padding: 32px;
+    border-radius: 12px;
+    box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+  }
+  h1 { font-size: 24px; margin-top: 0; color: #1a202c; }
+  p { color: #4a5568; line-height: 1.6; }
+  #drop-zone {
+    border: 2px dashed #cbd5e0;
+    border-radius: 8px;
+    padding: 40px;
+    text-align: center;
+    cursor: pointer;
+    transition: 0.2s;
+    margin: 24px 0;
+    background: #f8fafc;
+  }
+  #drop-zone.dragover { border-color: #3182ce; background: #ebf8ff; }
+  #file-input { display: none; }
+  #status {
+    margin-top: 20px;
+    padding: 16px;
+    border-radius: 8px;
+    background: #ebf8ff;
+    color: #2b6cb0;
+    display: none;
+  }
+  #error {
+    margin-top: 20px;
+    padding: 16px;
+    border-radius: 8px;
+    background: #fff5f5;
+    color: #c53030;
+    display: none;
+  }
+  .progress-bar {
+    height: 8px;
+    background: #e2e8f0;
+    border-radius: 4px;
+    margin-top: 12px;
+    overflow: hidden;
+  }
+  .progress-inner {
+    height: 100%;
+    background: #3182ce;
+    width: 0%;
+    transition: width 0.2s;
+  }
+  button {
+    background: #3182ce;
+    color: white;
+    border: none;
+    padding: 10px 20px;
+    border-radius: 6px;
+    font-size: 16px;
+    cursor: pointer;
+    display: none;
+  }
+  button:hover { background: #2b6cb0; }
+</style>
+</head>
+<body>
+
+<div class="container">
+  <h1>PDF 转换为 .cjmv</h1>
+  <p>此工具会在您的本地浏览器中将 PDF 转换为 ChujianMovie 格式。PDF 的每一页会被渲染为底图，文字会被提取为独立的可选中元素。</p>
+  
+  <div id="drop-zone">
+    <strong>点击选择</strong> 或拖入 PDF 文件
+    <input type="file" id="file-input" accept=".pdf,application/pdf">
+  </div>
+
+  <div id="status">
+    <span id="status-text">准备中...</span>
+    <div class="progress-bar">
+      <div class="progress-inner" id="progress-inner"></div>
+    </div>
+  </div>
+
+  <div id="error"></div>
+
+  <button id="download-btn">下载 .cjmv 文件</button>
+</div>
+
+<script>
+  // 配置 pdf.js 的 worker
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+  const dropZone = document.getElementById('drop-zone');
+  const fileInput = document.getElementById('file-input');
+  const statusDiv = document.getElementById('status');
+  const statusText = document.getElementById('status-text');
+  const progressInner = document.getElementById('progress-inner');
+  const errorDiv = document.getElementById('error');
+  const downloadBtn = document.getElementById('download-btn');
+
+  let generatedCjmvText = "";
+
+  // UI 事件
+  dropZone.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', (e) => {
+    if (e.target.files.length > 0) handlePdf(e.target.files[0]);
+  });
+  dropZone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    dropZone.classList.add('dragover');
+  });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+  dropZone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropZone.classList.remove('dragover');
+    if (e.dataTransfer.files.length > 0) handlePdf(e.dataTransfer.files[0]);
+  });
+
+  downloadBtn.addEventListener('click', () => {
+    const blob = new Blob([generatedCjmvText], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'converted.cjmv';
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  // 核心转换逻辑
+  async function handlePdf(file) {
+    if (!file.name.toLowerCase().endsWith('.pdf')) {
+      showError("请选择 PDF 文件。");
+      return;
+    }
+
+    statusDiv.style.display = 'block';
+    errorDiv.style.display = 'none';
+    downloadBtn.style.display = 'none';
+    updateProgress("正在加载 PDF...", 0);
+
+    try {
+      const arrayBuffer = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+      
+      const totalPages = Math.min(pdf.numPages, 5); // 限制最多5页防止崩溃
+      if (pdf.numPages > 5) {
+        updateProgress(`PDF 共 ${pdf.numPages} 页，为防止浏览器崩溃，仅转换前 5 页...`, 0);
+        await new Promise(r => setTimeout(r, 1500));
+      }
+
+      let allElements = [];
+      let resources = {};
+      
+      // 第一页的尺寸作为 CM 的 page 尺寸
+      let pageWidth = 595;
+      let pageHeight = 842;
+
+      for (let i = 1; i <= totalPages; i++) {
+        updateProgress(`正在处理第 ${i}/${totalPages} 页...`, (i - 1) / totalPages);
+
+        const page = await pdf.getPage(i);
+        const viewport = page.getViewport({ scale: 2.0 }); // 2倍缩放保证图片清晰度
+        
+        // 如果是第一页，记录尺寸
+        if (i === 1) {
+          pageWidth = viewport.width;
+          pageHeight = viewport.height;
+        }
+
+        // 1. 渲染页面为图片
+        const canvas = document.createElement('canvas');
+        const context = canvas.getContext('2d');
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+
+        await page.render({ canvasContext: context, viewport: viewport }).promise;
+
+        // 将页面转为 base64 (使用 jpeg 减小体积)
+        const imgDataUrl = canvas.toDataURL('image/jpeg', 0.85);
+        const imgKey = `page_${i}`;
+        resources[imgKey] = imgDataUrl;
+
+        // 把底图加入元素 (如果是多页，后续需要 y 轴偏移，这里简单起见，把所有页竖着排)
+        const yOffset = (i - 1) * viewport.height;
+        allElements.push({
+          type: "image", x: 0, y: yOffset, w: viewport.width, h: viewport.height, src: imgKey
+        });
+
+        // 2. 提取文字
+        const textContent = await page.getTextContent();
+        textContent.items.forEach(item => {
+          if (!item.str || item.str.trim() === '') return;
+
+          // PDF.js 坐标系原点在左下角，Y轴向上；CM 坐标系原点在左上角，Y轴向下
+          // 需要做 Y 轴翻转转换
+          const tx = item.transform;
+          const x = tx[4] * viewport.scale; 
+          // tx[5] 是文字基线的 Y 坐标，翻转并加上页偏移
+          const yPdf = viewport.height - (tx[5] * viewport.scale) - (item.height * viewport.scale);
+          const y = yPdf + yOffset;
+
+          allElements.push({
+            type: "text",
+            x: parseFloat(x.toFixed(2)),
+            y: parseFloat(y.toFixed(2)),
+            w: parseFloat((item.width * viewport.scale).toFixed(2)),
+            h: parseFloat((item.height * viewport.scale * 1.2).toFixed(2)),
+            text: item.str,
+            size: parseFloat((item.height * viewport.scale).toFixed(2)),
+            // 文字设为透明色，因为底图已经有字了。这样既能视觉保真，又能选中文字
+            // 如果是纯文字 PDF，可以把 color 设为 #000 并调低底图透明度
+            color: "transparent",
+            selectable: true
+          });
+        });
+      }
+
+      updateProgress("正在生成 .cjmv 文件...", 0.9);
+      
+      // 3. 拼接为字符串
+      const meta = {
+        title: file.name.replace('.pdf', ''),
+        created: new Date().toISOString()
+      };
+
+      // 构造代码区
+      let cmCode = `//!CM/0.1\n`;
+      cmCode += `const CM = {\n`;
+      cmCode += `  version: "0.1",\n`;
+      cmCode += `  meta: ${JSON.stringify(meta)},\n`;
+      cmCode += `  page: { width: ${pageWidth}, height: ${pageHeight}, unit: "px", origin: "top-left" },\n`;
+      cmCode += `  elements: ${JSON.stringify(allElements, null, 2)}\n`;
+      cmCode += `};\n`;
+
+      // 构造资源区
+      let resCode = `//!RESOURCES\n`;
+      for (const [key, value] of Object.entries(resources)) {
+        resCode += `${key}=${value}\n`;
+      }
+
+      generatedCjmvText = cmCode + resCode;
+      
+      updateProgress("转换完成！", 1);
+      downloadBtn.style.display = 'inline-block';
+
+    } catch (err) {
+      console.error(err);
+      showError("转换失败: " + err.message);
+    }
+  }
+
+  function updateProgress(text, percent) {
+    statusText.textContent = text;
+    progressInner.style.width = `${percent * 100}%`;
+  }
+
+  function showError(msg) {
+    statusDiv.style.display = 'none';
+    errorDiv.textContent = msg;
+    errorDiv.style.display = 'block';
+  }
+</script>
+</body>
+</html>

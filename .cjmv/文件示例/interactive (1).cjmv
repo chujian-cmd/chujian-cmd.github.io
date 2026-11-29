@@ -1,0 +1,152 @@
+//!CM/0.1
+const CM = {
+  version: "0.1",
+  meta: { title: "互动游戏测试文档" },
+  page: { width: 595, height: 842, unit: "px", origin: "top-left" },
+  elements: [
+    { type: "rect", x: 0, y: 0, w: 595, h: 842, fill: "#f8fafc" },
+    
+    // ---- 1. 旋转与缩放 ----
+    { type: "text", x: 50, y: 30, w: 400, h: 30, text: "1. 旋转的图形（动画）", size: 20, color: "#2b6cb0", weight: "bold" },
+    { type: "rect", x: 250, y: 80, w: 100, h: 100, fill: "#e53e3e", id: "spinning-box" },
+
+    // ---- 2. 交互式试卷 ----
+    { type: "text", x: 50, y: 220, w: 400, h: 30, text: "2. 交互试卷（点击选择答案）", size: 20, color: "#2b6cb0", weight: "bold" },
+    { type: "text", x: 50, y: 260, w: 400, h: 30, text: "Q: 1 + 1 等于几？", size: 18, color: "#1a202c" },
+    
+    // 把选项变成文字，直接给文字绑定点击事件
+    { type: "text", x: 50, y: 310, w: 200, h: 40, text: "A. 3", size: 18, color: "#1a202c", id: "opt-a" },
+    { type: "text", x: 250, y: 310, w: 200, h: 40, text: "B. 2", size: 18, color: "#1a202c", id: "opt-b" },
+    { type: "text", x: 50, y: 370, w: 400, h: 30, text: "请点击上面的选项...", size: 16, color: "#e53e3e", id: "result-text" },
+
+    // ---- 3. 内嵌小游戏 ----
+    { type: "text", x: 50, y: 450, w: 400, h: 30, text: "3. 躲避游戏（点卡片左/右移动）", size: 20, color: "#2b6cb0", weight: "bold" },
+    // 游戏区域
+    { type: "rect", x: 50, y: 500, w: 495, h: 200, fill: "#edf2f7", id: "game-area" },
+    { type: "rect", x: 50, y: 500, w: 495, h: 200, fill: "transparent", stroke: "#cbd5e0", id: "game-border" }, // 边框
+    { type: "rect", x: 280, y: 650, w: 30, h: 30, fill: "#38a169", id: "player" },
+    { type: "text", x: 50, y: 720, w: 400, h: 30, text: "点击灰色区域左半边/右半边移动绿块！", size: 14, color: "#718096" }
+  ]
+};
+
+window.onPageRender = function(ctx) {
+  const page = ctx.page;
+  const cleanup = ctx.registerCleanup;
+
+  // ==========================================
+  // 1. 旋转与缩放
+  // ==========================================
+  const box = page.querySelector("#spinning-box");
+  let angle = 0;
+  const anim1 = setInterval(() => {
+    angle += 3;
+    const scale = 1 + Math.sin(Date.now() / 300) * 0.2;
+    if (box) box.style.transform = `rotate(${angle}deg) scale(${scale})`;
+  }, 30);
+  cleanup(() => clearInterval(anim1));
+
+
+  // ==========================================
+  // 2. 交互式试卷（精准绑定）
+  // ==========================================
+  const optA = page.querySelector("#opt-a");
+  const optB = page.querySelector("#opt-b");
+  const resultText = page.querySelector("#result-text");
+  
+  if (optA) {
+    optA.style.cursor = "pointer";
+    optA.addEventListener("click", () => {
+      resultText.innerText = "答错了！再试一次。";
+      resultText.style.color = "#e53e3e";
+      optA.style.color = "#e53e3e"; // 选错变红
+    });
+  }
+  
+  if (optB) {
+    optB.style.cursor = "pointer";
+    optB.addEventListener("click", () => {
+      resultText.innerText = "太棒了，答对了！";
+      resultText.style.color = "#38a169";
+      optB.style.color = "#38a169"; // 选对变绿
+    });
+  }
+
+
+  // ==========================================
+  // 3. 内嵌小游戏（限制在卡片内）
+  // ==========================================
+  const gameArea = page.querySelector("#game-area");
+  const player = page.querySelector("#player");
+  let playerX = 280; 
+  let gameOver = false;
+  let currentObstacles = [];
+
+  // 把点击移动事件绑定在“灰色卡片”上，而不是整个 A4 纸
+  if (gameArea && player) {
+    gameArea.addEventListener("click", (e) => {
+      if (gameOver) return;
+      e.stopPropagation(); // 阻止事件向上冒泡
+
+      const rect = gameArea.getBoundingClientRect();
+      const clickX = e.clientX - rect.left;
+      
+      // 点击左半边左移，右半边右移
+      if (clickX < rect.width / 2) {
+        playerX = Math.max(50, playerX - 40);
+      } else {
+        playerX = Math.min(515, playerX + 40); // 限制在边框内
+      }
+      player.style.left = playerX + "px";
+    });
+  }
+
+  // 游戏循环：生成下落方块
+  const gameLoop = setInterval(() => {
+    if (gameOver || !gameArea) return;
+    
+    const obstacle = document.createElement("div");
+    obstacle.className = "cm-el";
+    // 限制生成的初始 X 坐标在卡片内
+    const startX = Math.random() * (495 - 30) + 50;
+    obstacle.style.cssText = `left:${startX}px; top:500px; width:30px; height:30px; background:#e53e3e; position:absolute; z-index:10;`;
+    page.appendChild(obstacle);
+    
+    let obY = 500;
+    const fall = setInterval(() => {
+      if (gameOver) { clearInterval(fall); obstacle.remove(); return; }
+      obY += 4;
+      obstacle.style.top = obY + "px";
+      
+      // 碰撞检测
+      if (obY > 650 && obY < 680) {
+        const obX = parseFloat(obstacle.style.left);
+        if (Math.abs(obX - playerX) < 30) {
+          gameOver = true;
+          clearInterval(gameLoop);
+          clearInterval(fall);
+          
+          // 结束提示
+          const overText = document.createElement("div");
+          overText.className = "cm-el cm-text";
+          overText.style.cssText = "left:180px; top:580px; font-size:24px; color:#e53e3e; font-weight:bold; background:rgba(255,255,255,0.8); padding:10px; border-radius:8px;";
+          overText.innerText = "游戏结束！";
+          page.appendChild(overText);
+          player.style.background = "#a0aec0";
+        }
+      }
+      
+      // 掉出底部销毁
+      if (obY > 700) { 
+        clearInterval(fall); 
+        obstacle.remove(); 
+      }
+    }, 30);
+    
+    cleanup(() => { clearInterval(fall); if(obstacle) obstacle.remove(); });
+    currentObstacles.push(obstacle);
+  }, 800);
+
+  cleanup(() => clearInterval(gameLoop));
+  cleanup(() => { gameOver = true; });
+};
+//!RESOURCES

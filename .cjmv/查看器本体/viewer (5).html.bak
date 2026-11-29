@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>ChujianMovie Viewer</title>
+<style>
+  :root {
+    --primary: #3182ce;
+    --bg: #e2e8f0;
+    --header-bg: #1a202c;
+  }
+  * { box-sizing: border-box; outline: none !important; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: #1a202c;
+    overflow: hidden; 
+  }
+  
+  header {
+    height: 56px; background: var(--header-bg); color: #fff;
+    display: flex; align-items: center; padding: 0 16px; gap: 12px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.15); position: relative; z-index: 100;
+  }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; white-space: nowrap; }
+  .meta-info { font-size: 13px; color: #a0aec0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 300px; }
+  
+  .header-actions { margin-left: auto; display: flex; gap: 8px; }
+  button {
+    padding: 6px 12px; border: none; border-radius: 6px; cursor: pointer;
+    background: var(--primary); color: #fff; font-size: 13px; font-weight: bold;
+    transition: 0.2s; white-space: nowrap;
+  }
+  button:hover { filter: brightness(0.9); }
+  button.hidden { display: none !important; }
+
+  #drop-zone {
+    position: absolute; top: 56px; left: 0; right: 0; bottom: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: var(--bg); z-index: 50; cursor: pointer;
+  }
+  #drop-zone .inner {
+    padding: 40px; border: 2px dashed #a0aec0; border-radius: 12px;
+    background: #fff; text-align: center; color: #4a5568; transition: 0.2s;
+    pointer-events: none; /* 让点击穿透到外层，防止事件冲突 */
+  }
+  #drop-zone.dragover .inner { border-color: var(--primary); background: #ebf8ff; }
+  #drop-zone h2 { font-size: 20px; margin: 0 0 8px; color: #1a202c; }
+  #drop-zone p { margin: 0; font-size: 14px; }
+
+  #workspace {
+    height: calc(100vh - 56px); overflow: auto; padding: 24px 16px;
+    display: flex; flex-direction: column; align-items: center;
+    background: #cbd5e0; display: none; 
+  }
+  #stage-wrap {
+    position: relative; margin: 0 auto;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.15); background: #fff;
+    transform-origin: top center; transition: transform 0.1s;
+  }
+  #stage { position: absolute; top: 0; left: 0; transform-origin: top left; }
+  
+  .cm-el { position: absolute; }
+  .cm-text {
+    white-space: pre-wrap; word-break: break-word; line-height: 1.4;
+    user-select: text; -webkit-user-select: text;
+  }
+  .cm-missing {
+    border: 2px dashed #e53e3e; background: #fff5f5; color: #c53030;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; text-align: center; padding: 8px;
+  }
+  .cm-rect { position: absolute; }
+  .cm-image img, .cm-video video { width: 100%; height: 100%; object-fit: contain; pointer-events: auto; }
+  
+  #bottom-bar {
+    height: 56px; background: #fff; border-top: 1px solid #e2e8f0;
+    display: flex; align-items: center; justify-content: center; gap: 16px;
+    box-shadow: 0 -2px 8px rgba(0,0,0,0.05); z-index: 100; display: none;
+  }
+  #bottom-bar span { font-size: 14px; font-weight: 500; }
+  #bottom-bar button { background: #4a5568; }
+  #bottom-bar button:disabled { background: #cbd5e0; cursor: not-allowed; }
+
+  #errors {
+    position: absolute; top: 70px; left: 50%; transform: translateX(-50%);
+    background: #fff5f5; border: 1px solid #feb2b2; border-radius: 8px;
+    padding: 12px 20px; max-width: 90%; z-index: 200; display: none;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+  }
+  #errors h3 { margin: 0 0 8px; font-size: 14px; color: #c53030; }
+  #errors ul { margin: 0; padding-left: 20px; font-size: 13px; color: #4a5568; max-height: 100px; overflow-y: auto; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>ChujianMovie</h1>
+  <span class="meta-info" id="meta-title">未加载文件</span>
+  <div class="header-actions">
+    <button id="btn-reader-mode" class="hidden" onclick="window.toggleReaderMode()">隐藏底图</button>
+    <!-- 这里直接绑死 onclick，并且阻止冒泡 -->
+    <button id="btn-open" onclick="document.getElementById('file-input').click(); event.stopPropagation();">打开文件</button>
+    <input type="file" id="file-input" accept=".cjmv,text/plain" style="display:none;">
+  </div>
+</header>
+
+<div id="drop-zone">
+  <div class="inner">
+    <h2>拖入 .cjmv 文件</h2>
+    <p>或点击此处选择，支持包含脚本的动态文档</p>
+  </div>
+</div>
+
+<div id="workspace">
+  <div id="stage-wrap">
+    <div id="stage"></div>
+  </div>
+</div>
+
+<div id="bottom-bar">
+  <button id="btn-prev" onclick="window.changePage(-1)">上一页</button>
+  <span id="page-indicator">1 / 1</span>
+  <button id="btn-next" onclick="window.changePage(1)">下一页</button>
+</div>
+
+<div id="errors">
+  <h3>渲染警告</h3>
+  <ul id="error-list"></ul>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  let cmData = null;          
+  let resources = {};         
+  let currentPage = 0;        
+  let pageW = 595, pageH = 842;
+  let currentScale = 1;
+  let isReaderMode = false;
+  let cleanupFunctions = [];  
+  let pageScript = null; 
+
+  const dropZone = document.getElementById("drop-zone");
+  const workspace = document.getElementById("workspace");
+  const stageWrap = document.getElementById("stage-wrap");
+  const stage = document.getElementById("stage");
+  const bottomBar = document.getElementById("bottom-bar");
+  const metaTitle = document.getElementById("meta-title");
+  const btnReaderMode = document.getElementById("btn-reader-mode");
+  const errorsPanel = document.getElementById("errors");
+  const errorList = document.getElementById("error-list");
+  const fileInput = document.getElementById("file-input");
+
+  // ---------- 文件读取事件绑定 ----------
+  
+  // 1. 拖放区
+  dropZone.addEventListener("click", () => fileInput.click());
+  ["dragenter", "dragover"].forEach(ev => dropZone.addEventListener(ev, e => {
+    e.preventDefault(); dropZone.classList.add("dragover");
+  }));
+  ["dragleave", "drop"].forEach(ev => dropZone.addEventListener(ev, e => {
+    e.preventDefault(); dropZone.classList.remove("dragover");
+  }));
+  dropZone.addEventListener("drop", (e) => {
+    const f = e.dataTransfer.files[0];
+    if (f) processFile(f);
+  });
+
+  // 2. 隐藏的 Input
+  fileInput.addEventListener("change", (e) => {
+    const f = e.target.files[0];
+    if (f) processFile(f);
+    e.target.value = ''; // 重置
+  });
+
+  // 3. 实际处理文件
+  function processFile(file) {
+    // 如果扩展名不对，稍微提示一下
+    if (!file.name.toLowerCase().endsWith(".cjmv") && !file.name.toLowerCase().endsWith(".txt")) {
+      alert("请选择 .cjmv 或 .txt 文件！");
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        parseDocument(ev.target.result, file.name);
+      } catch (err) {
+        alert("解析失败: " + err.message);
+      }
+    };
+    reader.onerror = () => alert("文件读取失败！");
+    reader.readAsText(file, 'utf-8');
+  }
+
+  // ---------- 核心解析与渲染 ----------
+  function parseDocument(text, filename) {
+    const marker = "//!RESOURCES";
+    const idx = text.indexOf(marker);
+    if (idx === -1) throw new Error("缺少 //!RESOURCES 分隔符，可能是格式不正确的文本文件。");
+    
+    const codePart = text.slice(0, idx);
+    const resPart = text.slice(idx + marker.length);
+
+    // 1. 执行代码获取 CM 对象和 pageScript 函数
+    try {
+      const fn = new Function(codePart + "\n;return { CM: typeof CM !== 'undefined' ? CM : null, script: typeof onPageRender === 'function' ? onPageRender : null };");
+      const result = fn();
+      
+      cmData = result.CM;
+      pageScript = result.script;
+      
+      if (!cmData || !cmData.page) throw new Error("CM 数据结构缺失 page 字段，请检查代码区。");
+    } catch (e) {
+      throw new Error("代码区执行失败: " + e.message);
+    }
+
+    // 2. 解析资源
+    resources = {};
+    resPart.split(/\r?\n/).forEach(line => {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) return;
+      const eq = trimmed.indexOf("=");
+      if (eq === -1) return;
+      const key = trimmed.slice(0, eq).trim();
+      const value = trimmed.slice(eq + 1).trim();
+      if (key && value) resources[key] = value;
+    });
+
+    // 3. 初始化
+    pageW = Number(cmData.page.width) || 595;
+    pageH = Number(cmData.page.height) || 842;
+    currentPage = 0;
+    isReaderMode = false;
+    btnReaderMode.textContent = "隐藏底图";
+    metaTitle.textContent = (cmData.meta && cmData.meta.title) ? cmData.meta.title : filename;
+
+    // 4. UI 切换
+    dropZone.style.display = "none";
+    workspace.style.display = "flex";
+    bottomBar.style.display = "flex";
+    errorsPanel.style.display = "none";
+    errorList.innerHTML = "";
+
+    // 5. 多页支持兼容
+    if (cmData.pages && Array.isArray(cmData.pages)) {
+      document.getElementById("page-indicator").textContent = `1 / ${cmData.pages.length}`;
+    } else {
+      cmData.pages = [{ elements: cmData.elements || [] }];
+      document.getElementById("page-indicator").textContent = "1 / 1";
+    }
+    
+    // 翻页按钮状态
+    document.getElementById("btn-prev").disabled = true;
+    document.getElementById("btn-next").disabled = (cmData.pages.length <= 1);
+
+    // 6. 渲染
+    renderPage();
+    updateScale();
+  }
+
+  function renderPage() {
+    cleanupFunctions.forEach(fn => fn());
+    cleanupFunctions = [];
+    stage.innerHTML = "";
+    errorList.innerHTML = "";
+    errorsPanel.style.display = "none";
+
+    const pageData = cmData.pages[currentPage];
+    const elements = pageData.elements || [];
+    const errors = [];
+    let hasImages = false;
+
+    elements.forEach((el, i) => {
+      if (el.type === "image") hasImages = true;
+      renderElement(el, i, errors);
+    });
+
+    if (errors.length > 0) {
+      errors.forEach(msg => errorList.innerHTML += `<li>${msg}</li>`);
+      errorsPanel.style.display = "block";
+      setTimeout(() => { errorsPanel.style.display = "none"; }, 5000);
+    }
+
+    if (hasImages) btnReaderMode.classList.remove("hidden");
+    else btnReaderMode.classList.add("hidden");
+
+    stage.style.width = pageW + "px";
+    stage.style.height = pageH + "px";
+    stageWrap.style.width = pageW + "px";
+    stageWrap.style.height = pageH + "px";
+
+    if (typeof pageScript === "function") {
+      try {
+        pageScript({
+          page: stage,
+          pageIndex: currentPage,
+          registerCleanup: (fn) => cleanupFunctions.push(fn)
+        });
+      } catch (e) {
+        console.warn("魔法脚本执行出错:", e);
+        errorList.innerHTML += `<li>魔法脚本执行出错: ${e.message}</li>`;
+        errorsPanel.style.display = "block";
+      }
+    }
+  }
+
+  function renderElement(el, index, errors) {
+    if (!el || typeof el !== "object") return;
+    const x = num(el.x), y = num(el.y), w = num(el.w), h = num(el.h);
+    if ([x, y, w, h].some(v => v === null)) return;
+
+    if (el.type === "rect") {
+      const dom = document.createElement("div");
+      dom.className = "cm-el cm-rect";
+      dom.style.cssText = `left:${x}px; top:${y}px; width:${w}px; height:${h}px;`;
+      if (el.fill) dom.style.background = el.fill;
+      if (el.stroke) dom.style.border = "1px solid " + el.stroke;
+      stage.appendChild(dom);
+    }
+    else if (el.type === "text") {
+      const dom = document.createElement("div");
+      dom.className = "cm-el cm-text";
+      dom.style.cssText = `left:${x}px; top:${y}px; width:${w}px; min-height:${h}px;`;
+      if (el.size) dom.style.fontSize = el.size + "px";
+      if (el.color) dom.style.color = el.color;
+      if (el.weight) dom.style.fontWeight = el.weight;
+      if (el.font) dom.style.fontFamily = el.font;
+      if (el.selectable === false) dom.style.userSelect = "none";
+      dom.textContent = el.text != null ? String(el.text) : "";
+      stage.appendChild(dom);
+    }
+    else if (el.type === "image") {
+      const src = resources[el.src];
+      if (!src) {
+        errors.push(`图片资源缺失 "${el.src}"`);
+        stage.appendChild(missingBox(x, y, w, h, "图片缺失"));
+        return;
+      }
+      const dom = document.createElement("div");
+      dom.className = "cm-el cm-image";
+      dom.style.cssText = `left:${x}px; top:${y}px; width:${w}px; height:${h}px;`;
+      dom.innerHTML = `<img src="${src}" style="object-fit:${el.fit || 'contain'}">`;
+      stage.appendChild(dom);
+    }
+    else if (el.type === "video") {
+      const src = resources[el.src];
+      if (!src) {
+        errors.push(`视频资源缺失 "${el.src}"`);
+        stage.appendChild(missingBox(x, y, w, h, "视频缺失"));
+        return;
+      }
+      const dom = document.createElement("div");
+      dom.className = "cm-el cm-video";
+      dom.style.cssText = `left:${x}px; top:${y}px; width:${w}px; height:${h}px;`;
+      dom.innerHTML = `<video src="${src}" ${el.controls !== false ? 'controls' : ''} ${el.autoplay ? 'autoplay' : ''} ${el.loop ? 'loop' : ''} muted></video>`;
+      stage.appendChild(dom);
+    }
+  }
+
+  function missingBox(x, y, w, h, msg) {
+    const div = document.createElement("div");
+    div.className = "cm-el cm-missing";
+    div.style.cssText = `left:${x}px; top:${y}px; width:${w}px; height:${h}px;`;
+    div.textContent = msg;
+    return div;
+  }
+
+  function num(v) {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  // ---------- 暴露全局方法 ----------
+  window.toggleReaderMode = function() {
+    isReaderMode = !isReaderMode;
+    btnReaderMode.textContent = isReaderMode ? "显示底图" : "隐藏底图";
+    const images = stage.querySelectorAll('.cm-image');
+    const texts = stage.querySelectorAll('.cm-text');
+    
+    images.forEach(img => img.style.opacity = isReaderMode ? "0" : "1");
+    texts.forEach(txt => {
+      if (isReaderMode) {
+        if (!txt.dataset.originalColor) txt.dataset.originalColor = txt.style.color || "";
+        txt.style.color = "#000"; 
+      } else {
+        if (txt.dataset.originalColor) txt.style.color = txt.dataset.originalColor;
+      }
+    });
+  };
+
+  window.changePage = function(dir) {
+    if (!cmData || !cmData.pages) return;
+    const newPage = currentPage + dir;
+    if (newPage < 0 || newPage >= cmData.pages.length) return;
+    
+    currentPage = newPage;
+    document.getElementById("page-indicator").textContent = `${currentPage + 1} / ${cmData.pages.length}`;
+    document.getElementById("btn-prev").disabled = (currentPage === 0);
+    document.getElementById("btn-next").disabled = (currentPage === cmData.pages.length - 1);
+    
+    renderPage();
+    updateScale();
+  };
+
+  function updateScale() {
+    if (workspace.style.display === "none") return;
+    const winW = workspace.clientWidth - 32;
+    currentScale = winW < pageW ? winW / pageW : 1;
+    stageWrap.style.transform = `scale(${currentScale})`;
+    workspace.style.height = (pageH * currentScale) + 60 + "px"; 
+  }
+
+  window.addEventListener('resize', updateScale);
+  
+})();
+</script>
+</body>
+</html>

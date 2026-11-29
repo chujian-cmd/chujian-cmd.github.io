@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ChujianMovie Viewer</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    background: #e2e8f0;
+    color: #1a202c;
+  }
+  header {
+    padding: 16px 24px;
+    background: #1a202c;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  header h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  header .meta { font-size: 13px; color: #a0aec0; }
+  #drop {
+    margin: 24px auto;
+    max-width: 900px;
+    padding: 40px;
+    border: 2px dashed #a0aec0;
+    border-radius: 12px;
+    text-align: center;
+    color: #4a5568;
+    background: #fff;
+    transition: 0.2s;
+    cursor: pointer;
+  }
+  #drop.dragover { border-color: #2b6cb0; background: #ebf8ff; color: #2b6cb0; }
+  #drop p { margin: 6px 0; }
+  #drop .hint { font-size: 13px; color: #718096; }
+  #stage-wrap {
+    max-width: 900px;
+    margin: 0 auto 40px;
+    padding: 0 16px;
+  }
+  #stage {
+    position: relative;
+    margin: 0 auto;
+    background: #fff;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.12);
+    overflow: hidden;
+  }
+  #stage .cm-el { position: absolute; }
+  #stage .cm-text {
+    white-space: pre-wrap;
+    word-break: break-word;
+    line-height: 1.4;
+    user-select: text;
+  }
+  #stage .cm-missing {
+    border: 2px dashed #e53e3e;
+    background: #fff5f5;
+    color: #c53030;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    text-align: center;
+    padding: 8px;
+  }
+  #errors {
+    max-width: 900px;
+    margin: 0 auto 40px;
+    padding: 0 16px;
+  }
+  #errors h2 { font-size: 15px; color: #c53030; margin: 0 0 8px; }
+  #errors ul { margin: 0; padding-left: 20px; font-size: 13px; color: #4a5568; }
+  #errors li { margin: 2px 0; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>ChujianMovie Viewer</h1>
+  <span class="meta">CM/0.1</span>
+  <span class="meta" id="doc-meta"></span>
+</header>
+
+<div id="drop">
+  <p><strong>拖入 .cjmv 文件</strong>，或点击选择</p>
+  <p class="hint">文件将在本地解析，不会上传到任何服务器</p>
+  <input type="file" id="file-input" accept=".cjmv,text/plain" class="hidden">
+</div>
+
+<div id="stage-wrap" class="hidden">
+  <div id="stage"></div>
+</div>
+
+<div id="errors" class="hidden">
+  <h2>渲染警告</h2>
+  <ul id="error-list"></ul>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const dropEl = document.getElementById("drop");
+  const fileInput = document.getElementById("file-input");
+  const stageWrap = document.getElementById("stage-wrap");
+  const stage = document.getElementById("stage");
+  const errorsEl = document.getElementById("errors");
+  const errorList = document.getElementById("error-list");
+  const docMeta = document.getElementById("doc-meta");
+
+  // ---------- 文件选择 / 拖放 ----------
+  dropEl.addEventListener("click", () => fileInput.click());
+  fileInput.addEventListener("change", (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) handleFile(f);
+  });
+  ["dragenter", "dragover"].forEach((ev) =>
+    dropEl.addEventListener(ev, (e) => {
+      e.preventDefault();
+      dropEl.classList.add("dragover");
+    })
+  );
+  ["dragleave", "drop"].forEach((ev) =>
+    dropEl.addEventListener(ev, (e) => {
+      e.preventDefault();
+      dropEl.classList.remove("dragover");
+    })
+  );
+  dropEl.addEventListener("drop", (e) => {
+    const f = e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) handleFile(f);
+  });
+
+  // ---------- 主流程 ----------
+  function handleFile(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        renderDocument(reader.result, file.name);
+      } catch (err) {
+        showHardError("解析失败：" + (err && err.message ? err.message : String(err)));
+      }
+    };
+    reader.onerror = () => showHardError("无法读取文件。");
+    reader.readAsText(file, "utf-8");
+  }
+
+  function renderDocument(text, filename) {
+    // 1. 拆分代码区与资源区
+    const marker = "//!RESOURCES";
+    const idx = text.indexOf(marker);
+    if (idx === -1) {
+      throw new Error("缺少 //!RESOURCES 分隔符。");
+    }
+    const codePart = text.slice(0, idx);
+    const resPart = text.slice(idx + marker.length);
+
+    // 2. 魔数 / 版本检查
+    const firstLine = codePart.split(/\r?\n/, 1)[0].trim();
+    if (!/^\/\/!CM\/\d+\.\d+$/.test(firstLine)) {
+      throw new Error("第一行魔数不合法，应为 //!CM/<version>。");
+    }
+
+    // 3. 执行代码区，取得 CM 对象（硬错误：无法确定页面结构）
+    let CM;
+    try {
+      // 代码区只应声明 CM，不应有副作用；这里用 Function 隔离作用域
+      const fn = new Function(codePart + "\n;return CM;");
+      CM = fn();
+    } catch (e) {
+      throw new Error("代码区执行失败：" + e.message);
+    }
+    if (!CM || typeof CM !== "object") {
+      throw new Error("代码区未定义有效的 CM 对象。");
+    }
+    if (!CM.page || !Array.isArray(CM.elements)) {
+      throw new Error("CM 缺少 page 或 elements 字段。");
+    }
+
+    // 4. 解析资源区（软错误：缺失不影响渲染）
+    const resources = {};
+    resPart.split(/\r?\n/).forEach((line) => {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) return;
+      const eq = trimmed.indexOf("=");
+      if (eq === -1) return;
+      const key = trimmed.slice(0, eq).trim();
+      const value = trimmed.slice(eq + 1).trim();
+      if (key && value) resources[key] = value;
+    });
+
+    // 5. 清空旧内容
+    stage.innerHTML = "";
+    errorList.innerHTML = "";
+    errorsEl.classList.add("hidden");
+    docMeta.textContent = "";
+
+    // 6. 元信息
+    const meta = CM.meta || {};
+    const metaBits = [];
+    if (meta.title) metaBits.push(meta.title);
+    if (meta.author) metaBits.push("作者：" + meta.author);
+    if (filename) metaBits.push(filename);
+    docMeta.textContent = metaBits.join(" · ");
+
+    // 7. 页面尺寸与缩放
+    const pageW = Number(CM.page.width) || 595;
+    const pageH = Number(CM.page.height) || 842;
+    const unit = CM.page.unit || "px";
+    stage.style.width = pageW + unit;
+    stage.style.height = pageH + unit;
+
+    // 等比缩放到容器宽度
+    const wrapW = stageWrap.clientWidth - 32;
+    const scale = Math.min(1, wrapW / pageW);
+    stage.style.transform = "scale(" + scale + ")";
+    stage.style.transformOrigin = "top left";
+    stageWrap.style.height = (pageH * scale) + "px";
+
+    // 8. 逐个元素渲染
+    const errors = [];
+    CM.elements.forEach((el, i) => {
+      renderElement(el, i, resources, errors);
+    });
+
+    // 9. 错误汇总
+    if (errors.length) {
+      errors.forEach((msg) => {
+        const li = document.createElement("li");
+        li.textContent = msg;
+        errorList.appendChild(li);
+      });
+      errorsEl.classList.remove("hidden");
+    }
+
+    // 10. 显示舞台
+    stageWrap.classList.remove("hidden");
+    dropEl.classList.add("hidden");
+  }
+
+  function renderElement(el, index, resources, errors) {
+    if (!el || typeof el !== "object") return;
+
+    const x = num(el.x), y = num(el.y), w = num(el.w), h = num(el.h);
+    if ([x, y, w, h].some((v) => v === null)) {
+      errors.push(`元素 #${index}：坐标或尺寸不合法，已跳过。`);
+      return;
+    }
+
+    switch (el.type) {
+      case "rect":
+        renderRect(el, x, y, w, h);
+        break;
+      case "text":
+        renderText(el, x, y, w, h);
+        break;
+      case "image":
+        renderImage(el, x, y, w, h, index, resources, errors);
+        break;
+      case "video":
+        renderVideo(el, x, y, w, h, index, resources, errors);
+        break;
+      default:
+        errors.push(`元素 #${index}：未知类型 "${el.type}"，已跳过。`);
+    }
+  }
+
+  function renderRect(el, x, y, w, h) {
+    const div = document.createElement("div");
+    div.className = "cm-el";
+    div.style.left = x + "px";
+    div.style.top = y + "px";
+    div.style.width = w + "px";
+    div.style.height = h + "px";
+    if (el.fill) div.style.background = el.fill;
+    if (el.stroke) {
+      div.style.border = "1px solid " + el.stroke;
+    }
+    stage.appendChild(div);
+  }
+
+  function renderText(el, x, y, w, h) {
+    const div = document.createElement("div");
+    div.className = "cm-el cm-text";
+    div.style.left = x + "px";
+    div.style.top = y + "px";
+    div.style.width = w + "px";
+    if (el.size) div.style.fontSize = el.size + "px";
+    if (el.color) div.style.color = el.color;
+    if (el.weight) div.style.fontWeight = el.weight;
+    if (el.font) div.style.fontFamily = el.font;
+    if (el.selectable === false) div.style.userSelect = "none";
+    div.textContent = el.text != null ? String(el.text) : "";
+    stage.appendChild(div);
+  }
+
+  function renderImage(el, x, y, w, h, index, resources, errors) {
+    const src = resources[el.src];
+    if (!src) {
+      errors.push(`元素 #${index}：图片资源缺失 "${el.src}"。`);
+      stage.appendChild(missingBox(x, y, w, h, "图片缺失：" + el.src));
+      return;
+    }
+    const img = document.createElement("img");
+    img.className = "cm-el";
+    img.style.left = x + "px";
+    img.style.top = y + "px";
+    img.style.width = w + "px";
+    img.style.height = h + "px";
+    img.style.objectFit = el.fit || "contain";
+    img.src = src;
+    img.onerror = () => {
+      errors.push(`元素 #${index}：图片资源无法解码 "${el.src}"。`);
+      img.replaceWith(missingBox(x, y, w, h, "图片无法解码：" + el.src));
+    };
+    stage.appendChild(img);
+  }
+
+  function renderVideo(el, x, y, w, h, index, resources, errors) {
+    const src = resources[el.src];
+    if (!src) {
+      errors.push(`元素 #${index}：视频资源缺失 "${el.src}"。`);
+      stage.appendChild(missingBox(x, y, w, h, "视频缺失：" + el.src));
+      return;
+    }
+    const video = document.createElement("video");
+    video.className = "cm-el";
+    video.style.left = x + "px";
+    video.style.top = y + "px";
+    video.style.width = w + "px";
+    video.style.height = h + "px";
+    video.controls = el.controls !== false;
+    if (el.autoplay) video.autoplay = true;
+    if (el.loop) video.loop = true;
+    video.src = src;
+    video.onerror = () => {
+      errors.push(`元素 #${index}：视频资源无法解码 "${el.src}"。`);
+      video.replaceWith(missingBox(x, y, w, h, "视频无法解码：" + el.src));
+    };
+    stage.appendChild(video);
+  }
+
+  function missingBox(x, y, w, h, msg) {
+    const div = document.createElement("div");
+    div.className = "cm-el cm-missing";
+    div.style.left = x + "px";
+    div.style.top = y + "px";
+    div.style.width = w + "px";
+    div.style.height = h + "px";
+    div.textContent = msg;
+    return div;
+  }
+
+  function num(v) {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function showHardError(msg) {
+    stageWrap.classList.add("hidden");
+    errorsEl.classList.remove("hidden");
+    errorList.innerHTML = "";
+    const li = document.createElement("li");
+    li.textContent = msg;
+    errorList.appendChild(li);
+  }
+
+  // 窗口尺寸变化时重新缩放
+  let resizeTimer = null;
+  window.addEventListener("resize", () => {
+    if (stageWrap.classList.contains("hidden")) return;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      const pageW = parseFloat(stage.style.width) || 595;
+      const pageH = parseFloat(stage.style.height) || 842;
+      const wrapW = stageWrap.clientWidth - 32;
+      const scale = Math.min(1, wrapW / pageW);
+      stage.style.transform = "scale(" + scale + ")";
+      stageWrap.style.height = (pageH * scale) + "px";
+    }, 150);
+  });
+})();
+</script>
+</body>
+</html>

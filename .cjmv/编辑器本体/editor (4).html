@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>ChujianMovie Editor</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #e2e8f0;
+    overflow: hidden; 
+    user-select: none; 
+    -webkit-user-select: none;
+    touch-action: none;
+  }
+  header {
+    height: 60px;
+    background: #1a202c;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    gap: 8px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+    position: relative;
+    z-index: 10;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  header::-webkit-scrollbar { display: none; }
+  header h1 { font-size: 16px; margin: 0; margin-right: 8px; font-weight: 600; flex-shrink: 0; }
+  
+  button {
+    padding: 8px 12px; border: none; border-radius: 6px; cursor: pointer;
+    background: #4a5568; color: #fff; font-size: 14px; font-weight: 500;
+    flex-shrink: 0; touch-action: manipulation;
+  }
+  button:hover { background: #718096; }
+  button.primary { background: #3182ce; }
+  button.danger { background: #e53e3e; }
+
+  #toolbar {
+    display: flex; gap: 12px; align-items: center; background: #2d3748;
+    padding: 4px 8px; border-radius: 6px; flex-shrink: 0;
+  }
+  #toolbar label { font-size: 13px; color: #cbd5e0; display: flex; align-items: center; gap: 4px; }
+  #toolbar input[type="number"] { width: 50px; padding: 4px; border-radius: 4px; border: none; }
+  #toolbar input[type="color"] { width: 28px; height: 28px; padding: 0; border: none; border-radius: 4px; cursor: pointer; background: none; }
+  #toolbar input[type="range"] { width: 80px; }
+  .toolbar-group { display: none; align-items: center; gap: 8px; }
+  .toolbar-group.active { display: flex; }
+
+  #workspace {
+    height: calc(100vh - 60px); overflow: auto; padding: 20px 10px;
+    display: flex; justify-content: center; align-items: flex-start;
+    background: #e2e8f0; touch-action: pan-x pan-y; 
+  }
+  
+  #canvas {
+    width: 595px; height: 842px; background: #fff;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.1); position: relative;
+    transform-origin: top center;
+  }
+
+  .el { position: absolute; border: 1px dashed transparent; cursor: move; touch-action: none; }
+  .el:hover { border-color: #a0aec0; }
+  .el.selected { border-color: #3182ce; box-shadow: 0 0 0 1px rgba(49, 130, 206, 0.5); }
+  
+  .el-text {
+    font-size: 16px; color: #1a202c; line-height: 1.4;
+    white-space: pre-wrap; word-break: break-word;
+    outline: none; width: 100%; height: 100%; display: flex; overflow: hidden;
+  }
+  
+  /* 确保编辑状态下可以正常选中文字 */
+  .el.selected .el-text[contenteditable="true"] { cursor: text; user-select: text; -webkit-user-select: text; }
+
+  .el-image img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+
+  .resize-handle {
+    position: absolute; right: -10px; bottom: -10px;
+    width: 20px; height: 20px; background: #fff;
+    border: 3px solid #3182ce; border-radius: 50%;
+    cursor: nwse-resize; display: none; z-index: 20;
+  }
+  .el.selected .resize-handle { display: block; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>CM Editor</h1>
+  <button onclick="document.getElementById('file-input').click()" style="background: #2b6cb0;">打开</button>
+  <button onclick="addText()">+ 文字</button>
+  <button onclick="document.getElementById('img-input').click()">+ 图片</button>
+  <button onclick="deleteSelected()" class="danger">删除</button>
+  
+  <div id="toolbar">
+    <div id="tool-text" class="toolbar-group">
+      <label>字号 <input type="number" id="prop-size" value="16" min="8" max="160" oninput="updateTextStyle()"></label>
+      <label>颜色 <input type="color" id="prop-color" value="#1a202c" oninput="updateTextStyle()"></label>
+    </div>
+    <div id="tool-image" class="toolbar-group">
+      <label>缩放 <input type="range" id="prop-scale" min="10" max="200" value="100" oninput="updateImageScale()"></label>
+    </div>
+  </div>
+
+  <button onclick="exportCjmv()" class="primary" style="margin-left: auto;">导出</button>
+  <input type="file" id="img-input" accept="image/*" style="display:none;" onchange="handleImage(event)">
+  <input type="file" id="file-input" accept=".cjmv,text/plain" style="display:none;" onchange="openCjmv(event)">
+</header>
+
+<div id="workspace">
+  <div id="canvas"></div>
+</div>
+
+<script>
+  const canvas = document.getElementById('canvas');
+  const workspace = document.getElementById('workspace');
+  let selectedEl = null;
+  
+  let isDragging = false;
+  let isResizing = false;
+  let startX = 0, startY = 0;
+  let initialX = 0, initialY = 0;
+  let initialW = 0, initialH = 0;
+  let originalAspectRatio = 1;
+  let baseImgSize = { w: 0, h: 0 };
+  let currentMeta = { title: "我的 ChujianMovie" };
+
+  function fitCanvas() {
+    const winW = workspace.clientWidth - 20;
+    const scale = winW < 595 ? winW / 595 : 1;
+    canvas.style.transform = `scale(${scale})`;
+    canvas.style.marginBottom = (842 * scale - 842) + 'px'; 
+  }
+  window.addEventListener('resize', fitCanvas);
+  fitCanvas();
+
+  workspace.addEventListener('pointerdown', (e) => {
+    if (e.target === canvas || e.target === workspace) selectElement(null);
+  });
+
+  // ---------- 打开并解析 .cjmv 文件 ----------
+  function openCjmv(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const text = ev.target.result;
+        const marker = "//!RESOURCES";
+        const idx = text.indexOf(marker);
+        if (idx === -1) throw new Error("缺少 //!RESOURCES 分隔符");
+        
+        const codePart = text.slice(0, idx);
+        const resPart = text.slice(idx + marker.length);
+
+        const fn = new Function(codePart + "\n;return CM;");
+        const CM = fn();
+        if (!CM || !CM.elements) throw new Error("CM 数据结构不合法");
+
+        currentMeta = CM.meta || { title: "未命名文档" };
+
+        const resources = {};
+        resPart.split(/\r?\n/).forEach((line) => {
+          const trimmed = line.trim();
+          if (!trimmed || trimmed.startsWith("#")) return;
+          const eq = trimmed.indexOf("=");
+          if (eq === -1) return;
+          const key = trimmed.slice(0, eq).trim();
+          const value = trimmed.slice(eq + 1).trim();
+          if (key && value) resources[key] = value;
+        });
+
+        canvas.innerHTML = "";
+        selectElement(null);
+
+        CM.elements.forEach(el => {
+          if (el.type === 'text') {
+            const dom = document.createElement('div');
+            dom.className = 'el el-text-box';
+            dom.style.left = el.x + 'px';
+            dom.style.top = el.y + 'px';
+            dom.style.width = el.w + 'px';
+            dom.style.height = el.h + 'px';
+            dom.setAttribute('data-type', 'text');
+            dom.innerHTML = `
+              <div class="el-text" style="font-size:${el.size || 16}px; color:${el.color || '#1a202c'};">${el.text || ''}</div>
+              <div class="resize-handle"></div>
+            `;
+            bindTextEvents(dom);
+            canvas.appendChild(dom);
+          } 
+          else if (el.type === 'image') {
+            const src = resources[el.src];
+            if (!src) return;
+            const dom = document.createElement('div');
+            dom.className = 'el el-image';
+            dom.style.left = el.x + 'px';
+            dom.style.top = el.y + 'px';
+            dom.style.width = el.w + 'px';
+            dom.style.height = el.h + 'px';
+            dom.setAttribute('data-type', 'image');
+            dom.innerHTML = `
+              <img src="${src}" draggable="false">
+              <div class="resize-handle"></div>
+            `;
+            canvas.appendChild(dom);
+          }
+        });
+      } catch (err) {
+        alert("文件解析失败: " + err.message);
+      }
+    };
+    reader.readAsText(file, 'utf-8');
+    e.target.value = ''; 
+  }
+
+  // ---------- 添加元素 ----------
+  function addText() {
+    const dom = document.createElement('div');
+    dom.className = 'el el-text-box';
+    dom.style.left = '50px';
+    dom.style.top = '50px';
+    dom.style.width = '200px';
+    dom.style.height = '40px';
+    dom.setAttribute('data-type', 'text');
+    dom.innerHTML = `
+      <div class="el-text" style="font-size:16px; color:#1a202c;">双击编辑文字</div>
+      <div class="resize-handle"></div>
+    `;
+    bindTextEvents(dom);
+    canvas.appendChild(dom);
+    selectElement(dom);
+  }
+
+  // ---------- 核心修复：文本编辑事件 ----------
+  function bindTextEvents(dom) {
+    dom.addEventListener('dblclick', (e) => {
+      const inner = dom.querySelector('.el-text');
+      if (inner.contentEditable === "true") return; // 避免重复触发
+      
+      inner.contentEditable = "true";
+      inner.focus();
+      
+      // 修复1：不再使用全选，而是将光标移至末尾
+      const range = document.createRange();
+      const sel = window.getSelection();
+      range.selectNodeContents(inner);
+      range.collapse(false); // false 表示折叠到末尾
+      sel.removeAllRanges();
+      sel.addRange(range);
+
+      // 处理按键
+      inner.onkeydown = (event) => {
+        // 回车直接退出编辑，或者阻止回车换行（视需要，这里允许换行）
+        // 如果你想按回车不换行直接退出，取消下面注释：
+        // if (event.key === 'Enter') { event.preventDefault(); inner.blur(); }
+      };
+
+      // 失去焦点时保存
+      inner.onblur = () => {
+        inner.contentEditable = "false";
+        if(inner.innerText.trim() === "") inner.innerText = "空文本";
+      };
+    });
+  }
+
+  function handleImage(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const tempImg = new Image();
+      tempImg.onload = () => {
+        let w = tempImg.width;
+        let h = tempImg.height;
+        const maxW = 300; 
+        if (w > maxW) { 
+          const ratio = maxW / w;
+          w = maxW; 
+          h = h * ratio; 
+        }
+        baseImgSize = { w: w, h: h };
+
+        const dom = document.createElement('div');
+        dom.className = 'el el-image';
+        dom.style.left = '50px';
+        dom.style.top = '100px';
+        dom.style.width = w + 'px';
+        dom.style.height = h + 'px';
+        dom.setAttribute('data-type', 'image');
+        dom.innerHTML = `
+          <img src="${ev.target.result}" draggable="false">
+          <div class="resize-handle"></div>
+        `;
+        canvas.appendChild(dom);
+        selectElement(dom);
+      };
+      tempImg.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
+    e.target.value = ''; 
+  }
+
+  function deleteSelected() {
+    if (selectedEl) {
+      selectedEl.remove();
+      selectElement(null);
+    }
+  }
+
+  function selectElement(el) {
+    if (selectedEl) {
+      selectedEl.classList.remove('selected');
+      const txt = selectedEl.querySelector('.el-text');
+      if (txt && txt.contentEditable === "true") {
+        txt.blur(); // 强制触发 blur 保存
+      }
+    }
+    selectedEl = el;
+    document.querySelectorAll('.toolbar-group').forEach(t => t.classList.remove('active'));
+
+    if (selectedEl) {
+      selectedEl.classList.add('selected');
+      const type = selectedEl.getAttribute('data-type');
+      
+      if (type === 'text') {
+        document.getElementById('tool-text').classList.add('active');
+        const txt = selectedEl.querySelector('.el-text');
+        document.getElementById('prop-size').value = parseInt(txt.style.fontSize) || 16;
+        document.getElementById('prop-color').value = rgbToHex(txt.style.color) || "#1a202c";
+      } 
+      else if (type === 'image') {
+        document.getElementById('tool-image').classList.add('active');
+        const currentW = selectedEl.offsetWidth;
+        if (baseImgSize.w === 0) baseImgSize = { w: currentW, h: selectedEl.offsetHeight };
+        
+        const percent = Math.round((currentW / baseImgSize.w) * 100);
+        document.getElementById('prop-scale').value = percent || 100;
+        originalAspectRatio = currentW / selectedEl.offsetHeight;
+      }
+    }
+  }
+
+  // ---------- 交互事件 ----------
+  canvas.addEventListener('pointerdown', (e) => {
+    const el = e.target.closest('.el');
+    if (!el) return;
+
+    if (e.target.classList.contains('resize-handle')) {
+      e.preventDefault();
+      selectElement(el);
+      isResizing = true;
+      startX = e.clientX; startY = e.clientY;
+      initialW = el.offsetWidth; initialH = el.offsetHeight;
+      originalAspectRatio = initialW / initialH;
+      return;
+    }
+
+    if (e.target.classList.contains('el-text') && e.target.contentEditable === "true") {
+      return; // 正在编辑时，允许正常的点击定位光标，不触发拖拽
+    }
+
+    selectElement(el);
+    isDragging = true;
+    startX = e.clientX; startY = e.clientY;
+    initialX = parseFloat(el.style.left) || 0;
+    initialY = parseFloat(el.style.top) || 0;
+    e.preventDefault();
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (!selectedEl) return;
+    const canvasScale = canvas.getBoundingClientRect().width / 595;
+
+    if (isDragging) {
+      const dx = (e.clientX - startX) / canvasScale;
+      const dy = (e.clientY - startY) / canvasScale;
+      let newLeft = initialX + dx;
+      let newTop = initialY + dy;
+      newLeft = Math.max(0, Math.min(newLeft, 595 - selectedEl.offsetWidth));
+      newTop = Math.max(0, Math.min(newTop, 842 - selectedEl.offsetHeight));
+      selectedEl.style.left = newLeft + 'px';
+      selectedEl.style.top = newTop + 'px';
+    }
+
+    if (isResizing) {
+      const dx = (e.clientX - startX) / canvasScale;
+      const dy = (e.clientY - startY) / canvasScale;
+      let newW = initialW + dx;
+      let newH = initialH + dy;
+
+      if (selectedEl.getAttribute('data-type') === 'image') {
+        newH = newW / originalAspectRatio;
+      }
+      if (newW > 20 && newH > 20) {
+        selectedEl.style.width = newW + 'px';
+        selectedEl.style.height = newH + 'px';
+        if (selectedEl.getAttribute('data-type') === 'image' && baseImgSize.w > 0) {
+          const percent = Math.round((newW / baseImgSize.w) * 100);
+          document.getElementById('prop-scale').value = percent;
+        }
+      }
+    }
+  });
+
+  window.addEventListener('pointerup', () => { isDragging = false; isResizing = false; });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      // 修复2：如果焦点在文字编辑框里，千万不要触发删除元素
+      if (document.activeElement.contentEditable === "true") return;
+      deleteSelected();
+    }
+  });
+
+  // ---------- 属性更新 ----------
+  function updateTextStyle() {
+    if (!selectedEl || selectedEl.getAttribute('data-type') !== 'text') return;
+    const txt = selectedEl.querySelector('.el-text');
+    
+    // 修复3：防止输入框在清空或输入 0 时导致字号崩溃
+    let sizeStr = document.getElementById('prop-size').value;
+    if (sizeStr === "") return; // 如果是空的，直接忽略
+    let sizeNum = parseInt(sizeStr);
+    if (isNaN(sizeNum) || sizeNum < 8) sizeNum = 8; // 最小字号设为 8
+    
+    // 如果输入了超过 160 的数字，自动修正为 160
+    if (sizeNum > 160) {
+      sizeNum = 160;
+      document.getElementById('prop-size').value = 160;
+    }
+    
+    txt.style.fontSize = sizeNum + 'px';
+    txt.style.color = document.getElementById('prop-color').value;
+  }
+
+  function updateImageScale() {
+    if (!selectedEl || selectedEl.getAttribute('data-type') !== 'image') return;
+    const percent = parseInt(document.getElementById('prop-scale').value) / 100;
+    selectedEl.style.width = (baseImgSize.w * percent) + 'px';
+    selectedEl.style.height = (baseImgSize.h * percent) + 'px';
+  }
+
+  function rgbToHex(rgb) {
+    if (!rgb || rgb.indexOf('rgb') === -1) return rgb;
+    const vals = rgb.match(/\d+/g);
+    if (!vals) return "#000000";
+    return "#" + vals.map(x => parseInt(x).toString(16).padStart(2, '0')).join('');
+  }
+
+  // ---------- 导出 .cjmv ----------
+  function exportCjmv() {
+    selectElement(null);
+    const elements = [];
+    const resources = {};
+    let imgCount = 0;
+
+    const els = canvas.querySelectorAll('.el');
+    els.forEach(el => {
+      const type = el.getAttribute('data-type');
+      const x = Math.round(parseFloat(el.style.left) || 0);
+      const y = Math.round(parseFloat(el.style.top) || 0);
+      const w = el.offsetWidth;
+      const h = el.offsetHeight;
+
+      if (type === 'text') {
+        const txt = el.querySelector('.el-text');
+        elements.push({
+          type: 'text', x, y, w, h,
+          text: txt.innerText,
+          size: parseInt(txt.style.fontSize) || 16,
+          color: txt.style.color || "#1a202c"
+        });
+      } else if (type === 'image') {
+        const src = el.querySelector('img').src;
+        const key = `img_${imgCount++}`;
+        resources[key] = src;
+        elements.push({ type: 'image', x, y, w, h, src: key });
+      }
+    });
+
+    let cmCode = `//!CM/0.1\nconst CM = {\n  version: "0.1",\n  meta: ${JSON.stringify(currentMeta)},\n  page: { width: 595, height: 842, unit: "px", origin: "top-left" },\n  elements: ${JSON.stringify(elements, null, 2)}\n};\n`;
+    let resCode = `//!RESOURCES\n`;
+    for (const [key, val] of Object.entries(resources)) {
+      resCode += `${key}=${val}\n`;
+    }
+
+    const blob = new Blob([cmCode + resCode], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = (currentMeta.title || 'untitled') + '.cjmv';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+</script>
+</body>
+</html>

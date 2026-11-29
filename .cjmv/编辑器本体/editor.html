@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ChujianMovie Editor</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #e2e8f0;
+    overflow: hidden; /* 防止拖拽时出现滚动条 */
+    user-select: none; /* 防止拖拽时选中文本 */
+  }
+  header {
+    height: 56px;
+    background: #1a202c;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    padding: 0 16px;
+    gap: 12px;
+  }
+  header h1 { font-size: 16px; margin: 0; margin-right: auto; }
+  button {
+    padding: 8px 16px; border: none; border-radius: 6px; cursor: pointer;
+    background: #4a5568; color: #fff; font-size: 14px; font-weight: bold;
+  }
+  button:hover { background: #718096; }
+  button.primary { background: #3182ce; }
+  button.primary:hover { background: #2b6cb0; }
+  button.danger { background: #e53e3e; }
+
+  #workspace {
+    height: calc(100vh - 56px);
+    overflow: auto;
+    padding: 40px;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+  }
+  
+  #canvas {
+    width: 595px;
+    height: 842px;
+    background: #fff;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+    position: relative;
+    /* 编辑器画布不缩放，方便精确定位 */
+  }
+
+  /* 元素通用样式 */
+  .el {
+    position: absolute;
+    border: 1px dashed transparent;
+    cursor: move;
+  }
+  .el:hover { border-color: #3182ce; }
+  .el.selected { border-color: #3182ce; background: rgba(49, 130, 206, 0.05); }
+  
+  /* 文字元素 */
+  .el-text {
+    font-size: 16px;
+    color: #1a202c;
+    padding: 2px;
+    outline: none;
+    white-space: pre-wrap;
+  }
+  .el.selected .el-text { background: #fff; } /* 选中时才可编辑 */
+
+  /* 图片元素 */
+  .el-image img {
+    width: 100%; height: 100%;
+    object-fit: cover;
+    pointer-events: none;
+  }
+
+  /* 右下角缩放手柄 */
+  .resize-handle {
+    position: absolute;
+    right: -5px; bottom: -5px;
+    width: 12px; height: 12px;
+    background: #3182ce;
+    cursor: nwse-resize;
+    display: none;
+  }
+  .el.selected .resize-handle { display: block; }
+
+  /* 浮动工具栏 */
+  #float-toolbar {
+    position: absolute;
+    top: 0; left: 0;
+    background: #2d3748;
+    padding: 8px;
+    border-radius: 8px;
+    display: none;
+    gap: 8px;
+    z-index: 100;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>ChujianMovie Editor</h1>
+  <button onclick="addText()">+ 添加文字</button>
+  <button onclick="document.getElementById('img-input').click()">+ 添加图片</button>
+  <button onclick="deleteSelected()" class="danger">删除</button>
+  <button onclick="exportCjmv()" class="primary">导出 .cjmv</button>
+  <input type="file" id="img-input" accept="image/*" style="display:none;" onchange="handleImage(event)">
+</header>
+
+<div id="workspace">
+  <div id="canvas"></div>
+</div>
+
+<script>
+  const canvas = document.getElementById('canvas');
+  let selectedEl = null;
+  let isDragging = false;
+  let startX, startY, startLeft, startTop;
+
+  // 取消选中
+  canvas.addEventListener('mousedown', (e) => {
+    if (e.target === canvas) selectElement(null);
+  });
+
+  // ---------- 添加元素 ----------
+  function addText() {
+    const el = document.createElement('div');
+    el.className = 'el el-text';
+    el.style.left = '50px';
+    el.style.top = '50px';
+    el.style.width = '200px';
+    el.style.height = 'auto';
+    el.setAttribute('data-type', 'text');
+    el.innerHTML = `
+      <div class="el-text" contenteditable="false">双击编辑文字</div>
+      <div class="resize-handle"></div>
+    `;
+    canvas.appendChild(el);
+    selectElement(el);
+    
+    // 双击进入编辑
+    el.addEventListener('dblclick', () => {
+      const inner = el.querySelector('.el-text');
+      inner.contentEditable = "true";
+      inner.focus();
+      // 当失焦时停止编辑
+      inner.onblur = () => {
+        inner.contentEditable = "false";
+        if(inner.innerText.trim() === "") inner.innerText = "点击输入";
+      };
+    });
+  }
+
+  function handleImage(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const el = document.createElement('div');
+      el.className = 'el el-image';
+      el.style.left = '100px';
+      el.style.top = '100px';
+      el.style.width = '200px';
+      el.style.height = '150px';
+      el.setAttribute('data-type', 'image');
+      el.innerHTML = `
+        <img src="${ev.target.result}">
+        <div class="resize-handle"></div>
+      `;
+      canvas.appendChild(el);
+      selectElement(el);
+    };
+    reader.readAsDataURL(file);
+    e.target.value = ''; // 清空以便下次选择
+  }
+
+  function deleteSelected() {
+    if (selectedEl) {
+      selectedEl.remove();
+      selectElement(null);
+    }
+  }
+
+  // ---------- 选中与拖拽逻辑 ----------
+  function selectElement(el) {
+    if (selectedEl) selectedEl.classList.remove('selected');
+    selectedEl = el;
+    if (selectedEl) selectedEl.classList.add('selected');
+  }
+
+  canvas.addEventListener('mousedown', (e) => {
+    const el = e.target.closest('.el');
+    if (!el) return;
+
+    // 如果点的是缩放手柄，不走拖拽逻辑
+    if (e.target.classList.contains('resize-handle')) {
+      startResize(e, el);
+      return;
+    }
+
+    // 如果点的是正在编辑的文字内部，不拖拽
+    if (e.target.classList.contains('el-text') && e.target.contentEditable === "true") {
+      return;
+    }
+
+    selectElement(el);
+    isDragging = true;
+    
+    startX = e.clientX;
+    startY = e.clientY;
+    startLeft = parseFloat(el.style.left) || 0;
+    startTop = parseFloat(el.style.top) || 0;
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!isDragging || !selectedEl) return;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    
+    selectedEl.style.left = (startLeft + dx) + 'px';
+    selectedEl.style.top = (startTop + dy) + 'px';
+  });
+
+  window.addEventListener('mouseup', () => {
+    isDragging = false;
+    isResizing = false;
+  });
+
+  // ---------- 缩放逻辑 ----------
+  let isResizing = false;
+  let resStartW, resStartH;
+
+  function startResize(e, el) {
+    e.stopPropagation();
+    selectElement(el);
+    isResizing = true;
+    startX = e.clientX;
+    startY = e.clientY;
+    resStartW = el.offsetWidth;
+    resStartH = el.offsetHeight;
+  }
+
+  window.addEventListener('mousemove', (e) => {
+    if (!isResizing || !selectedEl) return;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    
+    selectedEl.style.width = (resStartW + dx) + 'px';
+    // 如果是图片，高度固定比例，或者直接拉伸
+    if (selectedEl.getAttribute('data-type') === 'image' || selectedEl.style.height !== 'auto') {
+      selectedEl.style.height = (resStartH + dy) + 'px';
+    }
+  });
+
+  // 键盘快捷键（Delete 删除）
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      // 如果当前在输入文字，不删除元素
+      if (document.activeElement.contentEditable === "true") return;
+      deleteSelected();
+    }
+  });
+
+  // ---------- 导出 .cjmv ----------
+  function exportCjmv() {
+    const elements = [];
+    const resources = {};
+    let imgCount = 0;
+
+    // 遍历画布所有元素
+    const els = canvas.querySelectorAll('.el');
+    els.forEach(el => {
+      const type = el.getAttribute('data-type');
+      const x = parseFloat(el.style.left) || 0;
+      const y = parseFloat(el.style.top) || 0;
+      const w = el.offsetWidth;
+      const h = el.offsetHeight;
+
+      if (type === 'text') {
+        const textContent = el.querySelector('.el-text').innerText;
+        elements.push({
+          type: 'text',
+          x, y, w, h,
+          text: textContent,
+          size: 16, // 默认，后期可扩展
+          color: "#1a202c"
+        });
+      } else if (type === 'image') {
+        const src = el.querySelector('img').src;
+        // 提取 base64 数据
+        const key = `img_${imgCount++}`;
+        resources[key] = src;
+        elements.push({
+          type: 'image',
+          x, y, w, h,
+          src: key
+        });
+      }
+    });
+
+    // 生成 CM 代码区
+    let cmCode = `//!CM/0.1\n`;
+    cmCode += `const CM = {\n`;
+    cmCode += `  version: "0.1",\n`;
+    cmCode += `  meta: { title: "我的 ChujianMovie" },\n`;
+    cmCode += `  page: { width: 595, height: 842, unit: "px", origin: "top-left" },\n`;
+    cmCode += `  elements: ${JSON.stringify(elements, null, 2)}\n`;
+    cmCode += `};\n`;
+
+    // 生成资源区
+    let resCode = `//!RESOURCES\n`;
+    for (const [key, val] of Object.entries(resources)) {
+      resCode += `${key}=${val}\n`;
+    }
+
+    const finalContent = cmCode + resCode;
+
+    // 下载文件
+    const blob = new Blob([finalContent], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'untitled.cjmv';
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+</script>
+</body>
+</html>

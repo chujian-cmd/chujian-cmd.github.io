@@ -1,0 +1,18 @@
+(function(){
+'use strict';
+var $=function(id){return document.getElementById(id);},dialog=$('mounts'),canvas=$('mounts-canvas'),opener=$('mount-selector-button'),back=$('mounts-close'),action=$('mount-action'),status=$('mounts-status');
+var cards=Array.prototype.slice.call(dialog.querySelectorAll('[data-mount]')),wallet=window.RunnerCoinWallet,adapter=null,viewed='pup',busy=false,token=0;
+function name(id){return id==='polarbear'?'北极熊':'肥嘟嘟';}
+function resize(){var scale=Math.min(innerWidth/720,innerHeight/1280);canvas.style.transform='translate(-50%,-50%) scale('+scale+')';canvas.style.setProperty('--character-extra-bottom',Math.max(0,(innerHeight/scale-1280)/2)+'px');}
+function focus(node){try{node.focus({preventScroll:true});}catch(e){node.focus();}[dialog,canvas,$('game')].forEach(function(n){n.scrollTop=n.scrollLeft=0;});}
+function paint(){var selected=window.MountInventory.appearance(),owned=wallet.ownsMount(viewed),active=owned&&viewed===selected,price=wallet.mountPrice(viewed);$('mount-preview-name').textContent=name(viewed);$('mount-action-coin').hidden=owned;$('mount-action-text').textContent=owned?(active?'使用中':'使用'):price+' 购买';action.dataset.mode=owned?'use':'buy';action.disabled=busy||active||(!owned&&wallet.balance()<price);action.setAttribute('aria-label',owned?(active?'正在使用':'使用')+name(viewed):price+'金币购买'+name(viewed));cards.forEach(function(card){var id=card.dataset.mount;card.setAttribute('aria-pressed',String(id===viewed));card.setAttribute('aria-label','预览'+name(id)+(id===selected?'，使用中':wallet.ownsMount(id)?'，已拥有':'，未拥有'));card.disabled=busy;});dialog.setAttribute('data-loading',String(busy));}
+function show(id){var request=++token;busy=true;status.textContent='';paint();return adapter.preview(id).then(function(){if(request!==token)return;viewed=id;busy=false;paint();},function(){if(request!==token)return;busy=false;status.textContent='坐骑加载失败，请重试';paint();});}
+function close(restore){if(dialog.hidden)return;token++;busy=false;dialog.hidden=true;$('game').removeAttribute('data-character-page');if(restore!==false&&!opener.hidden)focus(opener);}
+opener.addEventListener('click',function(){if(!adapter||opener.hidden||!adapter.canOpen())return;if(window.RunnerCharacters)window.RunnerCharacters.close(false);if(window.RunnerLeaderboards)window.RunnerLeaderboards.close(false);if(window.RunnerSettings)window.RunnerSettings.close();viewed=window.MountInventory.appearance();dialog.hidden=false;$('game').setAttribute('data-character-page','true');resize();show(viewed);focus(back);});
+back.addEventListener('click',function(){close(true);});
+cards.forEach(function(card){card.addEventListener('click',function(){if(busy||dialog.hidden||!adapter)return;show(card.dataset.mount);});});
+action.addEventListener('click',function(){if(busy||dialog.hidden||action.disabled||!adapter)return;status.textContent='';if(!wallet.ownsMount(viewed)){var result=wallet.buyMountAppearance(viewed);if(result.ok)RunnerStorage.flush().catch(function(){});if(!result.ok&&result.reason==='storage')status.textContent='购买未保存，请重试';paint();return;}if(!adapter.select(viewed))status.textContent='切换未保存，请重试';paint();});
+dialog.addEventListener('keydown',function(e){e.stopPropagation();if(e.key==='Escape'){e.preventDefault();close(true);}if(e.key==='Tab'){var list=[back].concat(action.disabled?[]:[action],cards.filter(function(c){return !c.disabled;})),i=list.indexOf(document.activeElement);e.preventDefault();focus(list[(i+(e.shiftKey?-1:1)+list.length)%list.length]);}});
+wallet.subscribe(paint);window.addEventListener('resize',resize);resize();paint();
+window.RunnerMounts={connect:function(a){adapter=a;},isOpen:function(){return !dialog.hidden;},previewed:function(){return viewed;},close:close};
+}());
