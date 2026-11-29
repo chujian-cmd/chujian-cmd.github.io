@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>待 · 蒲公英</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; background: #fafafa; color: #1a1a1a; font-family: "Songti SC", "Noto Serif SC", serif; display: flex; align-items: center; justify-content: center; overflow: hidden; -webkit-tap-highlight-color: transparent; }
+  .stage { text-align: center; opacity: 0; animation: fadeIn 2s ease 1s forwards; user-select: none; }
+  @keyframes fadeIn { to { opacity: 1; } }
+  .word { font-size: clamp(4rem, 14vw, 9rem); font-weight: 300; letter-spacing: 0.12em; transition: letter-spacing 1.2s ease; cursor: default; }
+  .word:hover { letter-spacing: 0.28em; }
+  .note { margin-top: 2.4rem; font-size: 0.95rem; letter-spacing: 0.3em; color: #8a8a8a; font-weight: 300; }
+  /* 一朵蒲公英，种子一颗一颗地少 */
+  .wrap { position: relative; margin: 1.6rem auto 0; width: 11rem; height: 11rem; }
+  .wrap svg.head { display: block; width: 100%; height: 100%; overflow: visible; }
+  .floater { position: absolute; width: 26px; height: 26px; pointer-events: none; }
+  .signature { position: fixed; bottom: 2rem; right: 2rem; font-size: 0.7rem; letter-spacing: 0.2em; color: #c8c8c8; font-weight: 300; }
+</style>
+</head>
+<body>
+  <div class="stage">
+    <div class="word">待</div>
+    <div class="wrap" id="wrap">
+      <svg class="head" viewBox="0 0 120 120">
+        <path d="M60,66 C59,84 61,100 60,114" fill="none" stroke="#b5b5b5" stroke-width="1.5" />
+        <g id="seeds"></g>
+        <circle cx="60" cy="62" r="3.5" fill="#eeeeee" stroke="#c4c4c4" stroke-width="1" />
+      </svg>
+    </div>
+    <div class="note">风还没来</div>
+  </div>
+  <div class="signature">待 · 系列</div>
+<script>
+  // 种子排成一朵球；每 1~2 分钟飞走一颗，头一点点变薄
+  const NS = 'http://www.w3.org/2000/svg';
+  const seedsG = document.getElementById('seeds');
+  const wrap = document.getElementById('wrap');
+  const state = { remaining: 0, flown: 0, timer: null };
+  window.__daiState = state;
+  const CX = 60, CY = 62, R = 44;
+  const seeds = [];
+
+  // 生成种子：一条细线 + 顶端小伞
+  for (let i = 0; i < 28; i++) {
+    const a = (i / 28) * Math.PI * 2 + (i % 2) * 0.11;
+    const rr = R * (0.82 + (i % 3) * 0.09);
+    const x = CX + Math.cos(a) * rr, y = CY + Math.sin(a) * rr;
+    const g = document.createElementNS(NS, 'g');
+    const line = document.createElementNS(NS, 'line');
+    line.setAttribute('x1', CX); line.setAttribute('y1', CY);
+    line.setAttribute('x2', x); line.setAttribute('y2', y);
+    line.setAttribute('stroke', '#c4c4c4'); line.setAttribute('stroke-width', '0.8');
+    g.appendChild(line);
+    for (let k = -2; k <= 2; k++) {
+      const pa = a + k * 0.22;
+      const px = x + Math.cos(pa) * 6, py = y + Math.sin(pa) * 6;
+      const pl = document.createElementNS(NS, 'line');
+      pl.setAttribute('x1', x); pl.setAttribute('y1', y);
+      pl.setAttribute('x2', px); pl.setAttribute('y2', py);
+      pl.setAttribute('stroke', '#d5d5d5'); pl.setAttribute('stroke-width', '0.7');
+      g.appendChild(pl);
+    }
+    seedsG.appendChild(g);
+    seeds.push({ g: g, x: x, y: y, gone: false });
+  }
+  state.remaining = seeds.length;
+
+  function flyOne() {
+    const left = seeds.filter(s => !s.gone);
+    if (!left.length) return;
+    const s = left[Math.floor(Math.random() * left.length)];
+    s.gone = true;
+    s.g.style.display = 'none'; // 头上少一颗
+    state.remaining--; state.flown++;
+    // 一颗种子飘出去：向上偏侧，边飘边淡，约 6 秒
+    const f = document.createElement('div');
+    f.className = 'floater';
+    f.innerHTML = '<svg viewBox="0 0 26 26" width="26" height="26"><g stroke="#c4c4c4" stroke-width="0.9"><line x1="13" y1="14" x2="13" y2="24"/><line x1="13" y1="14" x2="5" y2="6"/><line x1="13" y1="14" x2="9" y2="4"/><line x1="13" y1="14" x2="13" y2="3"/><line x1="13" y1="14" x2="17" y2="4"/><line x1="13" y1="14" x2="21" y2="6"/></g></svg>';
+    f.style.left = (s.x / 120 * 100) + '%';
+    f.style.top = (s.y / 120 * 100) + '%';
+    wrap.appendChild(f);
+    const dx = 60 + Math.random() * 90, dy = -(50 + Math.random() * 60);
+    const anim = f.animate([
+      { transform: 'translate(-50%,-50%) rotate(0deg)', opacity: 0.9 },
+      { transform: 'translate(calc(-50% + ' + dx * 0.5 + 'px), calc(-50% + ' + dy * 0.6 + 'px)) rotate(24deg)', opacity: 0.7, offset: 0.55 },
+      { transform: 'translate(calc(-50% + ' + dx + 'px), calc(-50% + ' + dy + 'px)) rotate(50deg)', opacity: 0 }
+    ], { duration: 6000, easing: 'ease-out' });
+    anim.onfinish = () => f.remove();
+    schedule();
+  }
+  function schedule() {
+    const delay = 60000 + Math.random() * 60000; // 1~2 分钟一颗
+    state.nextIn = delay;
+    state.timer = setTimeout(flyOne, delay);
+  }
+  schedule();
+</script>
+</body>
+</html>

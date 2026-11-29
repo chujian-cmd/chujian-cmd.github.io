@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>待 · 含羞</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; background: #fafafa; color: #1a1a1a; font-family: "Songti SC", "Noto Serif SC", serif; display: flex; align-items: center; justify-content: center; overflow: hidden; -webkit-tap-highlight-color: transparent; }
+  .stage { text-align: center; opacity: 0; animation: fadeIn 2s ease 1s forwards; user-select: none; }
+  @keyframes fadeIn { to { opacity: 1; } }
+  .word { font-size: clamp(4rem, 14vw, 9rem); font-weight: 300; letter-spacing: 0.12em; transition: letter-spacing 1.2s ease; cursor: default; }
+  .word:hover { letter-spacing: 0.28em; }
+  .note { margin-top: 2.4rem; font-size: 0.95rem; letter-spacing: 0.3em; color: #8a8a8a; font-weight: 300; }
+  /* 含羞草：碰一下立刻合，重新打开要等很久 */
+  .sprig { margin: 1.8rem auto 0; width: 13rem; cursor: pointer; }
+  .sprig svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .leaflet { transform-box: fill-box; transition: transform 0.6s ease; }
+  .leaflet.left { transform-origin: 100% 50%; }
+  .leaflet.right { transform-origin: 0% 50%; }
+  .leaflet.left.closed { transform: rotate(62deg) scaleX(0.35); }
+  .leaflet.right.closed { transform: rotate(-62deg) scaleX(0.35); }
+  .leaflet.reopening { transition: transform 20s ease; }
+  .signature { position: fixed; bottom: 2rem; right: 2rem; font-size: 0.7rem; letter-spacing: 0.2em; color: #c8c8c8; font-weight: 300; }
+</style>
+</head>
+<body>
+  <div class="stage">
+    <div class="word">待</div>
+    <div class="sprig" id="sprig" role="button" aria-label="碰一下含羞草">
+      <svg viewBox="0 0 160 150">
+        <path d="M80,146 C79,100 81,50 80,10" fill="none" stroke="#8a9a8a" stroke-width="1.8" />
+        <g id="pairs"></g>
+      </svg>
+    </div>
+    <div class="note">碰一下试试</div>
+  </div>
+  <div class="signature">待 · 系列</div>
+<script>
+  // 点一下：小叶立刻合拢（0.6 秒）；之后每 40 秒才肯开一对，全部开完约 4 分钟
+  const NS = 'http://www.w3.org/2000/svg';
+  const pairsG = document.getElementById('pairs');
+  const sprig = document.getElementById('sprig');
+  const state = { closedPairs: 0, totalPairs: 0, reopenTimer: null, touched: 0 };
+  window.__daiState = state;
+  const pairs = [];
+
+  // 沿茎生成成对小叶
+  const rows = [26, 48, 70, 92, 114, 132];
+  rows.forEach((y, ri) => {
+    const len = 34 - ri * 2.5;
+    const pair = [];
+    ['left', 'right'].forEach(side => {
+      const g = document.createElementNS(NS, 'g');
+      g.setAttribute('class', 'leaflet ' + side);
+      for (let k = 0; k < 4; k++) {
+        const t = (k + 1) / 5;
+        const lx = side === 'left' ? 80 - len * t : 80 + len * t;
+        const ly = y - 7 * t;
+        const leaf = document.createElementNS(NS, 'ellipse');
+        leaf.setAttribute('cx', lx); leaf.setAttribute('cy', ly);
+        leaf.setAttribute('rx', 6.5); leaf.setAttribute('ry', 2.6);
+        leaf.setAttribute('transform', 'rotate(' + (side === 'left' ? -28 : 28) + ' ' + lx + ' ' + ly + ')');
+        leaf.setAttribute('fill', '#e6ebe4');
+        leaf.setAttribute('stroke', '#93a493'); leaf.setAttribute('stroke-width', '0.9');
+        g.appendChild(leaf);
+      }
+      const stem = document.createElementNS(NS, 'line');
+      stem.setAttribute('x1', 80); stem.setAttribute('y1', y);
+      stem.setAttribute('x2', side === 'left' ? 80 - len : 80 + len);
+      stem.setAttribute('y2', y - 7);
+      stem.setAttribute('stroke', '#a8b5a8'); stem.setAttribute('stroke-width', '1');
+      g.insertBefore(stem, g.firstChild);
+      pairsG.appendChild(g);
+      pair.push(g);
+    });
+    pairs.push(pair);
+  });
+  state.totalPairs = pairs.length;
+
+  function foldAll() {
+    state.touched++;
+    if (state.reopenTimer) { clearInterval(state.reopenTimer); state.reopenTimer = null; }
+    pairs.forEach(pair => pair.forEach(g => {
+      g.classList.remove('reopening');
+      g.classList.add('closed');
+    }));
+    state.closedPairs = pairs.length;
+    // 以分钟计地重开：一对一对来
+    state.reopenTimer = setInterval(() => {
+      const closed = pairs.filter(pair => pair[0].classList.contains('closed'));
+      if (!closed.length) { clearInterval(state.reopenTimer); state.reopenTimer = null; return; }
+      const pair = closed[closed.length - 1]; // 从下往上开
+      pair.forEach(g => { g.classList.add('reopening'); g.classList.remove('closed'); });
+      state.closedPairs--;
+      if (state.closedPairs <= 0) { clearInterval(state.reopenTimer); state.reopenTimer = null; }
+    }, 40000); // 每 40 秒开一对
+  }
+  sprig.addEventListener('click', foldAll);
+  sprig.addEventListener('touchstart', function (e) { e.preventDefault(); foldAll(); }, { passive: false });
+</script>
+</body>
+</html>

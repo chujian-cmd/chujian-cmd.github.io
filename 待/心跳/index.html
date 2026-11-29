@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>待 · 心跳</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body {
+    height: 100%;
+    background: #fafafa;
+    color: #1a1a1a;
+    font-family: "Songti SC", "Noto Serif SC", serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .stage {
+    text-align: center;
+    opacity: 0;
+    animation: fadeIn 2s ease 1s forwards;
+    user-select: none;
+  }
+
+  @keyframes fadeIn {
+    to { opacity: 1; }
+  }
+
+  .word {
+    font-size: clamp(4rem, 14vw, 9rem);
+    font-weight: 300;
+    letter-spacing: 0.12em;
+    transition: letter-spacing 1.2s ease;
+    cursor: default;
+  }
+
+  .word:hover {
+    letter-spacing: 0.28em;
+  }
+
+  /* 心电图：一条细线匀速往左淌，一拍约 1.1 秒 */
+  .ecg {
+    margin: 2.6rem auto 0;
+    width: min(70vw, 20rem);
+  }
+
+  .ecg svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    overflow: hidden;
+  }
+
+  .bpm {
+    margin-top: 1.8rem;
+    font-family: "SF Mono", "Menlo", monospace;
+    font-size: 1rem;
+    letter-spacing: 0.18em;
+    color: #b0b0b0;
+    font-weight: 300;
+  }
+
+  .note {
+    margin-top: 2.2rem;
+    font-size: 0.95rem;
+    letter-spacing: 0.3em;
+    color: #8a8a8a;
+    font-weight: 300;
+  }
+
+  .signature {
+    position: fixed;
+    bottom: 2rem;
+    right: 2rem;
+    font-size: 0.7rem;
+    letter-spacing: 0.2em;
+    color: #c8c8c8;
+    font-weight: 300;
+  }
+</style>
+</head>
+<body>
+
+  <div class="stage">
+    <div class="word">待</div>
+    <div class="ecg">
+      <svg viewBox="0 0 320 72">
+        <polyline id="trace" fill="none" stroke="#8a8a8a" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" points="" />
+      </svg>
+    </div>
+    <div class="bpm" id="bpm">61 bpm</div>
+    <div class="note">心跳很稳</div>
+  </div>
+
+  <div class="signature">待 · 系列</div>
+
+<script>
+  // 静息心率：一拍约 1.1 秒，读数在 58–64 之间慢慢漂，不快，也不慢下来停住
+  const trace = document.getElementById('trace');
+  const bpmEl = document.getElementById('bpm');
+  const W = 320, MID = 40;
+  let bpm = 61;
+  let phase = 0;      // 当前这一拍走到哪了（0–1）
+  let samples = [];   // 屏幕上的采样点
+  let last = performance.now();
+
+  // 一拍的波形：平线、小隆起、陡尖、回落、再平
+  function wave(p) {
+    if (p < 0.30) return 0;
+    if (p < 0.42) return -3 * Math.sin((p - 0.30) / 0.12 * Math.PI);       // P 波
+    if (p < 0.48) return 2.5 * ((p - 0.42) / 0.06);                          // 小凹
+    if (p < 0.54) return 2.5 - 30 * ((p - 0.48) / 0.06);                     // R 尖
+    if (p < 0.60) return -27.5 + 31 * ((p - 0.54) / 0.06);                   // 落回并过冲
+    if (p < 0.66) return 3.5 - 3.5 * ((p - 0.60) / 0.06);
+    if (p < 0.84) return -4 * Math.sin((p - 0.66) / 0.18 * Math.PI);        // T 波
+    return 0;
+  }
+
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    const period = 60 / bpm; // 这一拍的秒数
+    phase += dt / period;
+    if (phase >= 1) {
+      phase -= 1;
+      // 每拍结束，读数往 58–64 里随机挪一格
+      bpm += Math.random() < 0.5 ? -1 : 1;
+      if (bpm < 58) bpm = 58;
+      if (bpm > 64) bpm = 64;
+      bpmEl.textContent = bpm + ' bpm';
+    }
+    samples.push(MID + wave(phase));
+    // 每帧约推进 2px，整屏约存 160 个点
+    while (samples.length > 160) samples.shift();
+    let pts = '';
+    for (let i = 0; i < samples.length; i++) {
+      pts += (i * 2) + ',' + samples[i].toFixed(1) + ' ';
+    }
+    trace.setAttribute('points', pts);
+    requestAnimationFrame(frame);
+  }
+
+  requestAnimationFrame(frame);
+</script>
+
+</body>
+</html>

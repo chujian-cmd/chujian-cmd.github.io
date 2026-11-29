@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>待 · 窗雨</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; background: #fafafa; color: #1a1a1a; font-family: "Songti SC", "Noto Serif SC", serif; display: flex; align-items: center; justify-content: center; overflow: hidden; -webkit-tap-highlight-color: transparent; }
+  .stage { text-align: center; opacity: 0; animation: fadeIn 2s ease 1s forwards; user-select: none; }
+  @keyframes fadeIn { to { opacity: 1; } }
+  .word { font-size: clamp(4rem, 14vw, 9rem); font-weight: 300; letter-spacing: 0.12em; transition: letter-spacing 1.2s ease; cursor: default; }
+  .word:hover { letter-spacing: 0.28em; }
+  .note { margin-top: 2.4rem; font-size: 0.95rem; letter-spacing: 0.3em; color: #8a8a8a; font-weight: 300; }
+  /* 一块看不见的玻璃，雨点先是静静地贴着 */
+  .glass { position: relative; margin: 1.6rem auto 0; width: min(21rem, 86vw); height: 12rem; }
+  .drop { position: absolute; border-radius: 50%; background: #d8d8d8; opacity: 0.75; pointer-events: none; }
+  .trail { position: absolute; width: 3px; border-radius: 2px; background: #e2e2e2; opacity: 0.7; pointer-events: none; transition: opacity 4s ease; }
+  .signature { position: fixed; bottom: 2rem; right: 2rem; font-size: 0.7rem; letter-spacing: 0.2em; color: #c8c8c8; font-weight: 300; }
+</style>
+</head>
+<body>
+  <div class="stage">
+    <div class="word">待</div>
+    <div class="glass" id="glass"></div>
+    <div class="note">雨贴在窗上</div>
+  </div>
+  <div class="signature">待 · 系列</div>
+<script>
+  // 雨点慢慢添；偶尔一颗长够了，滑下去，带走沿途的点，留一条淡痕
+  const glass = document.getElementById('glass');
+  const state = { drops: [], streaks: 0, timers: [] };
+  window.__daiState = state;
+
+  function addDrop() {
+    if (state.drops.length >= 42) return;
+    const W = glass.clientWidth, H = glass.clientHeight;
+    const r = 2 + Math.random() * 3;
+    const d = { x: 6 + Math.random() * (W - 12), y: 6 + Math.random() * (H - 30), r: r, el: document.createElement('div') };
+    d.el.className = 'drop';
+    d.el.style.width = d.el.style.height = (r * 2) + 'px';
+    d.el.style.background = Math.random() < 0.5 ? '#d8d8d8' : '#c4c4c4';
+    d.el.style.transform = 'translate(' + (d.x - r) + 'px,' + (d.y - r) + 'px)';
+    glass.appendChild(d.el);
+    state.drops.push(d);
+  }
+  function removeDrop(d) {
+    d.el.remove();
+    state.drops.splice(state.drops.indexOf(d), 1);
+  }
+  function streak() {
+    if (state.drops.length > 3) {
+      // 挑一颗大一点的滑
+      const big = state.drops.filter(d => d.r >= 3.4);
+      const d = (big.length ? big : state.drops)[Math.floor(Math.random() * (big.length ? big.length : state.drops.length))];
+      const H = glass.clientHeight;
+      const startY = d.y, endY = H - 6, t0 = performance.now(), DUR = 1300;
+      const trail = document.createElement('div');
+      trail.className = 'trail';
+      trail.style.left = (d.x - 1.5) + 'px';
+      trail.style.top = startY + 'px';
+      trail.style.height = '0px';
+      glass.appendChild(trail);
+      state.streaks++;
+      function step(now) {
+        const p = Math.min((now - t0) / DUR, 1);
+        const y = startY + (endY - startY) * p * p;
+        d.y = y;
+        d.el.style.transform = 'translate(' + (d.x - d.r) + 'px,' + (y - d.r) + 'px)';
+        trail.style.height = Math.max(0, y - startY) + 'px';
+        // 吞掉沿途贴着的点
+        state.drops.slice().forEach(o => {
+          if (o !== d && Math.abs(o.x - d.x) < 9 && Math.abs(o.y - y) < 12) removeDrop(o);
+        });
+        if (p < 1) requestAnimationFrame(step);
+        else {
+          removeDrop(d);
+          requestAnimationFrame(() => { trail.style.opacity = '0'; });
+          setTimeout(() => trail.remove(), 4500); // 痕慢慢淡掉
+        }
+      }
+      requestAnimationFrame(step);
+    }
+    state.timers.push(setTimeout(streak, 22000 + Math.random() * 20000)); // 每 22~42 秒滑一颗
+  }
+  // 先贴上几颗，再慢慢添
+  for (let i = 0; i < 10; i++) addDrop();
+  state.timers.push(setInterval(addDrop, 9000)); // 新点约 9 秒添一颗
+  state.timers.push(setTimeout(streak, 22000 + Math.random() * 20000));
+</script>
+</body>
+</html>

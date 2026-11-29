@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>待 · 陀螺</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body {
+    height: 100%;
+    background: #fafafa;
+    color: #1a1a1a;
+    font-family: "Songti SC", "Noto Serif SC", serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .stage {
+    text-align: center;
+    opacity: 0;
+    animation: fadeIn 2s ease 1s forwards;
+    user-select: none;
+  }
+
+  @keyframes fadeIn {
+    to { opacity: 1; }
+  }
+
+  .word {
+    font-size: clamp(4rem, 14vw, 9rem);
+    font-weight: 300;
+    letter-spacing: 0.12em;
+    transition: letter-spacing 1.2s ease;
+    cursor: default;
+  }
+
+  .word:hover {
+    letter-spacing: 0.28em;
+  }
+
+  /* 陀螺：侧面轮廓不动，一道高光绕着它转；转得越慢，晃得越明显一点 */
+  .top {
+    margin: 2.4rem auto 0;
+    width: 7rem;
+  }
+
+  .top svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    overflow: visible;
+  }
+
+  #topGroup {
+    transform-origin: 60px 118px;
+  }
+
+  .rpm {
+    margin-top: 1.8rem;
+    font-family: "SF Mono", "Menlo", monospace;
+    font-size: 1rem;
+    letter-spacing: 0.18em;
+    color: #b0b0b0;
+    font-weight: 300;
+  }
+
+  .note {
+    margin-top: 2.2rem;
+    font-size: 0.95rem;
+    letter-spacing: 0.3em;
+    color: #8a8a8a;
+    font-weight: 300;
+  }
+
+  .signature {
+    position: fixed;
+    bottom: 2rem;
+    right: 2rem;
+    font-size: 0.7rem;
+    letter-spacing: 0.2em;
+    color: #c8c8c8;
+    font-weight: 300;
+  }
+</style>
+</head>
+<body>
+
+  <div class="stage">
+    <div class="word">待</div>
+    <div class="top">
+      <svg viewBox="0 0 120 140">
+        <g id="topGroup">
+          <rect x="55" y="14" width="10" height="16" rx="3" fill="#f0f0f0" stroke="#8a8a8a" stroke-width="1.3" />
+          <path d="M22,44 L98,44 C92,78 74,100 62,114 L58,114 C46,100 28,78 22,44 Z"
+                fill="#f0f0f0" stroke="#8a8a8a" stroke-width="1.3" />
+          <line x1="22" y1="58" x2="98" y2="58" stroke="#e2e2e2" stroke-width="1.2" />
+          <!-- 高光条：横向来回扫，扫得越慢说明转得越慢 -->
+          <rect id="stripe" x="58" y="46" width="5" height="52" rx="2.5" fill="#c4c4c4" opacity="0.85" />
+          <circle cx="60" cy="118" r="2.4" fill="#8a8a8a" />
+        </g>
+        <line x1="24" y1="128" x2="96" y2="128" stroke="#c8c8c8" stroke-width="1.4" />
+      </svg>
+    </div>
+    <div class="rpm" id="rpm">— rpm</div>
+    <div class="note">陀螺还没停</div>
+  </div>
+
+  <div class="signature">待 · 系列</div>
+
+<script>
+  // 转速按指数往下掉，却永远够不到零：慢到几乎不动，也还是在转，晃动只涨一点点
+  const stripe = document.getElementById('stripe');
+  const group = document.getElementById('topGroup');
+  const rpmEl = document.getElementById('rpm');
+  const RPM0 = 900, RPM_MIN = 6, TAU = 150; // 约 150 秒的时间常数
+  const start = performance.now();
+  let phase = 0;
+  let last = start;
+  let shown = -1;
+
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    const t = (now - start) / 1000;
+    const rpm = RPM_MIN + (RPM0 - RPM_MIN) * Math.exp(-t / TAU);
+    phase += (rpm / 60) * Math.PI * 2 * dt;
+    // 高光在陀螺面上横向扫动，位置由转角决定
+    const x = 60 + Math.sin(phase) * 30;
+    stripe.setAttribute('x', x.toFixed(1));
+    stripe.setAttribute('opacity', (0.35 + 0.5 * Math.abs(Math.cos(phase))).toFixed(2));
+    // 晃动随转速下降慢慢长出来，最多约 2.6 度，不倒
+    const wobbleAmp = 0.4 + 2.2 * (1 - Math.exp(-t / TAU));
+    const wob = Math.sin(now / 700) * wobbleAmp;
+    group.style.transform = 'rotate(' + wob.toFixed(2) + 'deg)';
+    const r = Math.round(rpm);
+    if (r !== shown) {
+      shown = r;
+      rpmEl.textContent = r + ' rpm';
+    }
+    requestAnimationFrame(frame);
+  }
+
+  requestAnimationFrame(frame);
+</script>
+
+</body>
+</html>
